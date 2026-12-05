@@ -39,6 +39,10 @@ def create_app() -> Flask:
     app.json.ensure_ascii = False
     app.teardown_appcontext(close_connection)
 
+    from .blueprints.admin import admin_bp
+
+    app.register_blueprint(admin_bp)
+
     @app.get("/api/health")
     def health():
         """Cek cepat apakah server hidup. Tidak memerlukan autentikasi."""
