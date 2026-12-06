@@ -40,8 +40,10 @@ def create_app() -> Flask:
     app.teardown_appcontext(close_connection)
 
     from .blueprints.admin import admin_bp
+    from .blueprints.mobile import mobile_bp
 
     app.register_blueprint(admin_bp)
+    app.register_blueprint(mobile_bp)
 
     @app.get("/api/health")
     def health():
