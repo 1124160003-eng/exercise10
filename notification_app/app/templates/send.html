@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% block title %}Kirim Notifikasi{% endblock %}
+{% block content %}
+<div class="page-head">
+    <h1>Kirim Notifikasi</h1>
+    <p>Kirim pesan push ke satu user, satu prodi, semua device, atau lewat topic FCM.</p>
+</div>
+
+<div class="stats">
+    <div class="stat"><b id="statUsers">-</b><span>User terdaftar</span></div>
+    <div class="stat"><b id="statDevices">-</b><span>Device (FCM token)</span></div>
+    <div class="stat"><b id="statNotif">-</b><span>Notifikasi terkirim</span></div>
+    <div class="stat"><b id="statUnread">-</b><span>Belum dibaca</span></div>
+</div>
+
+<div class="card">
+    <h2>Form Pengiriman</h2>
+
+    <form id="sendForm">
+        <label for="targetType">Kirim ke</label>
+        <select id="targetType">
+            <option value="user">Satu user</option>
+            <option value="prodi">Satu prodi</option>
+            <option value="all">Semua user (setiap device)</option>
+            <option value="topic">Topic FCM</option>
+        </select>
+
+        <div id="userBox">
+            <label for="userId">Pilih user</label>
+            <select id="userId"><option value="">Memuat...</option></select>
+            <small class="muted">User muncul setelah login dari aplikasi Flutter.</small>
+        </div>
+
+        <div id="prodiBox" hidden>
+            <label for="prodiSelect">Pilih prodi</label>
+            <select id="prodiSelect"><option value="">Memuat...</option></select>
+        </div>
+
+        <div id="topicBox" hidden>
+            <label for="topicInput">Nama topic</label>
+            <input id="topicInput" value="kelas">
+        </div>
+
+        <div class="row">
+            <div>
+                <label for="titleInput">Judul</label>
+                <input id="titleInput" required value="Halo Mahasiswa">
+            </div>
+            <div>
+                <label for="imageInput">URL Gambar <small class="muted">(opsional)</small></label>
+                <input id="imageInput" placeholder="https://picsum.photos/600/300">
+            </div>
+        </div>
+
+        <label for="bodyInput">Isi Pesan</label>
+        <input id="bodyInput" required value="Notifikasi dari Web Admin">
+
+        <label for="dataInput">Data Tambahan <small class="muted">(key=value, satu per baris)</small></label>
+        <textarea id="dataInput">kategori=pengumuman</textarea>
+
+        <button type="submit" id="sendButton">Kirim Notifikasi</button>
+    </form>
+
+    <div id="sendResult" class="notice" hidden></div>
+
+    <div id="debugBox" hidden>
+        <p><b>Request</b> <span class="muted">POST /api/notifications</span></p>
+        <pre id="reqJson"></pre>
+        <p><b>Response</b></p>
+        <pre id="resJson"></pre>
+    </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+const byId = (id) => document.getElementById(id);
+
+async function loadStats() {
+    const { data } = await apiRequest('GET', '/api/stats');
+    byId('statUsers').textContent = data.users;
+    byId('statDevices').textContent = data.devices;
+    byId('statNotif').textContent = data.notifications;
+    byId('statUnread').textContent = data.unread;
+}
+
+async function loadUserOptions() {
+    const { data } = await apiRequest('GET', '/api/users');
+    byId('userId').innerHTML = data.length
+        ? data.map((user) => {
+            const name = esc(user.name || '(tanpa nama)');
+            return `<option value="${user.id}">${name} — ${esc(user.email)} · ${user.device_count} device</option>`;
+        }).join('')
+        : '<option value="">Belum ada user</option>';
+}
+
+async function loadProdiOptions() {
+    const { data } = await apiRequest('GET', '/api/prodi');
+    byId('prodiSelect').innerHTML = data.length
+        ? data.map((row) => `<option value="${esc(row.prodi)}">${esc(row.prodi)} · ${row.total} user</option>`).join('')
+        : '<option value="">Belum ada prodi</option>';
+}
+
+function readExtraData(text) {
+    const result = {};
+    text.split('\n').forEach((line) => {
+        const separator = line.indexOf('=');
+        if (separator <= 0) return;
+        const key = line.slice(0, separator).trim();
+        if (key) result[key] = line.slice(separator + 1).trim();
+    });
+    return result;
+}
+
+byId('targetType').addEventListener('change', (event) => {
+    const type = event.target.value;
+    byId('userBox').hidden = type !== 'user';
+    byId('prodiBox').hidden = type !== 'prodi';
+    byId('topicBox').hidden = type !== 'topic';
+});
+
+byId('sendForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+
+    const targetType = byId('targetType').value;
+    const payload = {
+        target_type: targetType,
+        title: byId('titleInput').value,
+        body: byId('bodyInput').value,
+        image: byId('imageInput').value || null,
+        data: readExtraData(byId('dataInput').value),
+    };
+    if (targetType === 'user') payload.user_id = Number(byId('userId').value);
+    if (targetType === 'prodi') payload.prodi = byId('prodiSelect').value;
+    if (targetType === 'topic') payload.topic = byId('topicInput').value;
+
+    byId('sendButton').disabled = true;
+    byId('reqJson').textContent = JSON.stringify(payload, null, 2);
+    byId('debugBox').hidden = false;
+
+    try {
+        const response = await apiRequest('POST', '/api/notifications', payload);
+        byId('resJson').textContent = JSON.stringify(response, null, 2);
+        const result = response.data;
+        showMessage(
+            byId('sendResult'),
+            `${response.message}. Penerima: ${result.recipient_count} user · ` +
+            `Push berhasil: ${result.sent_count} · gagal: ${result.failed_count}`,
+            result.failed_count ? 'error' : 'ok'
+        );
+        loadStats().catch(showGlobalError);
+    } catch (failure) {
+        byId('resJson').textContent = JSON.stringify(
+            { message: failure.message, errors: failure.errors },
+            null,
+            2
+        );
+        showMessage(byId('sendResult'), failure.message, 'error');
+    } finally {
+        byId('sendButton').disabled = false;
+    }
+});
+
+Promise.all([loadStats(), loadUserOptions(), loadProdiOptions()])
+    .catch(showGlobalError);
+</script>
+{% endblock %}

@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Riwayat{% endblock %}
+{% block content %}
+<div class="page-head">
+    <h1>Riwayat Notifikasi</h1>
+    <p>Klik salah satu baris untuk melihat penerima dan status bacanya.</p>
+</div>
+
+<div class="card">
+    <div class="toolbar">
+        <button class="small secondary" id="btnReload">↻ Muat ulang</button>
+    </div>
+
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr><th>Waktu</th><th>Judul</th><th>Tujuan</th><th>Push FCM</th><th>Dibaca</th></tr>
+            </thead>
+            <tbody id="historyRows"></tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+const historyRows = document.getElementById('historyRows');
+
+function targetLabel(notification) {
+    if (notification.target_type === 'user') return `👤 ${esc(notification.target)}`;
+    if (notification.target_type === 'prodi') return `🎓 prodi: ${esc(notification.target)}`;
+    if (notification.target_type === 'topic') return `📢 topic: ${esc(notification.target)}`;
+    return '👥 semua user';
+}
+
+async function loadHistory() {
+    const { data } = await apiRequest('GET', '/api/notifications');
+    historyRows.innerHTML = data.map((notification) => `
+        <tr class="clickable" data-id="${notification.id}">
+            <td class="muted">${formatDate(notification.created_at)}</td>
+            <td><b>${esc(notification.title)}</b><br>
+                <span class="muted">${esc(notification.body)}</span></td>
+            <td>${targetLabel(notification)}</td>
+            <td><span class="badge ok">${notification.sent_count} ok</span>
+                ${notification.failed_count
+                    ? `<span class="badge bad">${notification.failed_count} gagal</span>`
+                    : ''}</td>
+            <td>${notification.read_count} / ${notification.recipient_count}</td>
+        </tr>`).join('') ||
+        '<tr><td colspan="5" class="muted">Belum ada notifikasi</td></tr>';
+}
+
+historyRows.addEventListener('click', async (event) => {
+    const row = event.target.closest('tr[data-id]');
+    if (!row) return;
+
+    // Klik kedua pada baris yang sama menutup detail.
+    if (row.nextElementSibling?.classList.contains('detail-row')) {
+        row.nextElementSibling.remove();
+        return;
+    }
+
+    try {
+        const { data: notification } = await apiRequest('GET', `/api/notifications/${row.dataset.id}`);
+        const recipients = notification.recipients.map((recipient) => `
+            <li>${esc(recipient.name || recipient.email)} ${recipient.is_read
+                ? `<span class="badge ok">dibaca ${formatDate(recipient.read_at)}</span>`
+                : '<span class="badge">belum dibaca</span>'}</li>`).join('') ||
+            '<li class="muted">Tidak ada penerima</li>';
+
+        row.insertAdjacentHTML('afterend', `
+            <tr class="detail-row"><td colspan="5">
+                <b>Penerima</b>
+                <ul>${recipients}</ul>
+                <b>Data payload</b>
+                <pre>${esc(JSON.stringify(notification.data, null, 2))}</pre>
+                <b>Respons FCM</b>
+                <pre>${esc(JSON.stringify(notification.fcm_response, null, 2))}</pre>
+            </td></tr>`);
+    } catch (failure) {
+        showGlobalError(failure);
+    }
+});
+
+document.getElementById('btnReload').addEventListener('click', () => {
+    loadHistory().catch(showGlobalError);
+});
+
+loadHistory().catch(showGlobalError);
+</script>
+{% endblock %}

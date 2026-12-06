@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Device{% endblock %}
+{% block content %}
+<div class="page-head">
+    <h1>Device Terdaftar</h1>
+    <p>Setiap HP yang login mendaftarkan FCM token lewat <code>POST /api/me/devices</code>.</p>
+</div>
+
+<div class="card">
+    <h2>Daftar Device</h2>
+    <p class="muted">
+        Token yang sudah tidak berlaku akan dihapus otomatis ketika pengiriman
+        notifikasi gagal.
+    </p>
+
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Pemilik</th><th>Platform</th><th>FCM Token</th>
+                    <th>Terdaftar</th><th>Terakhir aktif</th><th></th>
+                </tr>
+            </thead>
+            <tbody id="deviceRows"></tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+const deviceRows = document.getElementById('deviceRows');
+
+async function loadDevices() {
+    const { data } = await apiRequest('GET', '/api/devices');
+    deviceRows.innerHTML = data.map((device) => `
+        <tr>
+            <td>${esc(device.user_name || '-')}<br>
+                <span class="muted">${esc(device.user_email)}</span></td>
+            <td><span class="badge">${esc(device.platform)}</span> ${esc(device.device_name || '')}</td>
+            <td class="muted"><code>${esc(device.fcm_token_short)}</code></td>
+            <td class="muted">${formatDate(device.created_at)}</td>
+            <td class="muted">${formatDate(device.last_seen_at)}</td>
+            <td><button class="small danger" data-id="${device.id}">Hapus</button></td>
+        </tr>`).join('') ||
+        '<tr><td colspan="6" class="muted">Belum ada device. Login dari aplikasi Flutter dulu.</td></tr>';
+}
+
+deviceRows.addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-id]');
+    if (!button) return;
+    try {
+        await apiRequest('DELETE', `/api/devices/${button.dataset.id}`);
+        loadDevices().catch(showGlobalError);
+    } catch (failure) {
+        showGlobalError(failure);
+    }
+});
+
+loadDevices().catch(showGlobalError);
+</script>
+{% endblock %}

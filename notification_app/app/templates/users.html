@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% block title %}Data User{% endblock %}
+{% block content %}
+<div class="page-head">
+    <h1>Data User</h1>
+    <p>Profil yang tersimpan di MySQL, lengkap dengan jumlah device dan notifikasi.</p>
+</div>
+
+<div class="card">
+    <h2>Daftar User</h2>
+    <div class="toolbar">
+        <input id="searchInput" placeholder="Cari nama / email / NIM">
+        <select id="prodiFilter"><option value="">Semua prodi</option></select>
+        <select id="roleFilter">
+            <option value="">Semua role</option>
+            <option>mahasiswa</option>
+            <option>dosen</option>
+            <option>admin</option>
+        </select>
+        <select id="angkatanFilter">
+            <option value="">Semua angkatan</option>
+            <option>2022</option>
+            <option>2023</option>
+            <option>2024</option>
+            <option>2025</option>
+            <option>2026</option>
+        </select>
+        <button class="small" id="btnSearch">Cari</button>
+    </div>
+
+    <p class="muted" id="resultInfo"></p>
+
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Nama</th><th>Email</th><th>NIM</th><th>Prodi</th>
+                    <th>Angkatan</th><th>Role</th><th>Device</th><th>Login terakhir</th>
+                </tr>
+            </thead>
+            <tbody id="userRows"></tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card" id="editor" hidden>
+    <h2>Ubah User <span class="muted" id="editorEmail"></span></h2>
+
+    <form id="editForm">
+        <div class="row">
+            <div><label for="editName">Nama</label><input id="editName"></div>
+            <div><label for="editNim">NIM</label><input id="editNim"></div>
+            <div><label for="editProdi">Prodi</label><input id="editProdi"></div>
+            <div><label for="editAngkatan">Angkatan</label><input id="editAngkatan" type="number"></div>
+            <div><label for="editPhone">No. HP</label><input id="editPhone"></div>
+            <div>
+                <label for="editRole">Role</label>
+                <select id="editRole">
+                    <option>mahasiswa</option>
+                    <option>dosen</option>
+                    <option>admin</option>
+                </select>
+            </div>
+        </div>
+
+        <label><input type="checkbox" id="editActive" style="width:auto"> Akun aktif</label>
+        <p class="muted" id="editorMeta"></p>
+
+        <button type="submit">Simpan</button>
+        <button type="button" class="secondary" id="btnCancel">Batal</button>
+        <button type="button" class="danger" id="btnDelete">Hapus User</button>
+    </form>
+
+    <div id="editorNotice" class="notice" hidden></div>
+
+    <h3>Notifikasi yang Diterima</h3>
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Waktu</th><th>Notifikasi</th><th>Status</th></tr></thead>
+            <tbody id="userNotifRows"></tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+const byId = (id) => document.getElementById(id);
+let selectedUserId = null;
+
+async function loadProdiOptions() {
+    const { data } = await apiRequest('GET', '/api/prodi');
+    byId('prodiFilter').innerHTML = '<option value="">Semua prodi</option>' +
+        data.map((row) => `<option>${esc(row.prodi)}</option>`).join('');
+}
+
+function buildQueryString() {
+    const params = new URLSearchParams();
+    const fields = {
+        search: byId('searchInput').value,
+        prodi: byId('prodiFilter').value,
+        role: byId('roleFilter').value,
+        angkatan: byId('angkatanFilter').value,
+    };
+    Object.entries(fields).forEach(([key, value]) => {
+        if (value) params.set(key, value);
+    });
+    return params.toString();
+}
+
+async function loadUsers() {
+    const query = buildQueryString();
+    const path = '/api/users' + (query ? '?' + query : '');
+    const response = await apiRequest('GET', path);
+
+    byId('resultInfo').textContent = `GET ${path} → ${response.total} user`;
+    byId('userRows').innerHTML = response.data.map((user) => `
+        <tr class="clickable" data-id="${user.id}">
+            <td>${esc(user.name || '-')} ${user.is_active ? '' : '<span class="badge bad">nonaktif</span>'}</td>
+            <td>${esc(user.email)}</td>
+            <td>${esc(user.nim || '-')}</td>
+            <td>${esc(user.prodi || '-')}</td>
+            <td>${esc(user.angkatan || '-')}</td>
+            <td><span class="badge info">${esc(user.role)}</span></td>
+            <td>${user.device_count}</td>
+            <td class="muted">${formatDate(user.last_login_at)}</td>
+        </tr>`).join('') ||
+        '<tr><td colspan="8" class="muted">Tidak ada data</td></tr>';
+}
+
+async function openEditor(userId) {
+    const [detail, notifications] = await Promise.all([
+        apiRequest('GET', `/api/users/${userId}`),
+        apiRequest('GET', `/api/users/${userId}/notifications`),
+    ]);
+    const user = detail.data;
+
+    selectedUserId = userId;
+    byId('editorEmail').textContent = user.email;
+    byId('editName').value = user.name || '';
+    byId('editNim').value = user.nim || '';
+    byId('editProdi').value = user.prodi || '';
+    byId('editAngkatan').value = user.angkatan || '';
+    byId('editPhone').value = user.phone || '';
+    byId('editRole').value = user.role;
+    byId('editActive').checked = user.is_active;
+    byId('editorMeta').textContent =
+        `${user.devices.length} device · menerima ${user.notification_stats.received} notifikasi, ` +
+        `${user.notification_stats.read_count} sudah dibaca`;
+
+    byId('userNotifRows').innerHTML = notifications.data.map((notification) => `
+        <tr>
+            <td class="muted">${formatDate(notification.created_at)}</td>
+            <td><b>${esc(notification.title)}</b><br>
+                <span class="muted">${esc(notification.body)}</span></td>
+            <td>${notification.is_read
+                ? `<span class="badge ok">dibaca ${formatDate(notification.read_at)}</span>`
+                : '<span class="badge">belum dibaca</span>'}</td>
+        </tr>`).join('') ||
+        '<tr><td colspan="3" class="muted">Belum ada notifikasi</td></tr>';
+
+    byId('editorNotice').hidden = true;
+    byId('editor').hidden = false;
+    byId('editor').scrollIntoView({ behavior: 'smooth' });
+}
+
+byId('userRows').addEventListener('click', (event) => {
+    const row = event.target.closest('tr[data-id]');
+    if (row) openEditor(row.dataset.id).catch(showGlobalError);
+});
+
+byId('editForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    try {
+        await apiRequest('PUT', `/api/users/${selectedUserId}`, {
+            name: byId('editName').value,
+            nim: byId('editNim').value,
+            prodi: byId('editProdi').value,
+            angkatan: byId('editAngkatan').value || null,
+            phone: byId('editPhone').value,
+            role: byId('editRole').value,
+            is_active: byId('editActive').checked,
+        });
+        showMessage(byId('editorNotice'), 'Data user tersimpan', 'ok');
+        loadUsers().catch(showGlobalError);
+        loadProdiOptions().catch(showGlobalError);
+    } catch (failure) {
+        const detail = failure.errors
+            ? ' — ' + Object.values(failure.errors).join(', ')
+            : '';
+        showMessage(byId('editorNotice'), failure.message + detail, 'error');
+    }
+});
+
+byId('btnCancel').addEventListener('click', () => {
+    byId('editor').hidden = true;
+});
+
+byId('btnDelete').addEventListener('click', async () => {
+    const button = byId('btnDelete');
+
+    // Konfirmasi dua langkah: klik pertama mengganti teks tombol.
+    if (button.dataset.confirm !== '1') {
+        button.dataset.confirm = '1';
+        button.textContent = 'Klik lagi untuk menghapus';
+        setTimeout(() => {
+            button.dataset.confirm = '';
+            button.textContent = 'Hapus User';
+        }, 3000);
+        return;
+    }
+
+    try {
+        await apiRequest('DELETE', `/api/users/${selectedUserId}`);
+        byId('editor').hidden = true;
+        loadUsers().catch(showGlobalError);
+    } catch (failure) {
+        showMessage(byId('editorNotice'), failure.message, 'error');
+    }
+});
+
+byId('btnSearch').addEventListener('click', () => loadUsers().catch(showGlobalError));
+byId('searchInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') loadUsers().catch(showGlobalError);
+});
+['prodiFilter', 'roleFilter', 'angkatanFilter'].forEach((id) => {
+    byId(id).addEventListener('change', () => loadUsers().catch(showGlobalError));
+});
+
+Promise.all([loadProdiOptions(), loadUsers()]).catch(showGlobalError);
+</script>
+{% endblock %}

@@ -41,9 +41,11 @@ def create_app() -> Flask:
 
     from .blueprints.admin import admin_bp
     from .blueprints.mobile import mobile_bp
+    from .blueprints.pages import pages_bp
 
     app.register_blueprint(admin_bp)
     app.register_blueprint(mobile_bp)
+    app.register_blueprint(pages_bp)
 
     @app.get("/api/health")
     def health():
